@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>プチプラネット 星トモ市場｜レイアウト変換 v1.1</title>
+<style>
+:root{color-scheme:light;--ink:#514638;--muted:#887d66;--line:#e2dfbd}*{box-sizing:border-box}
+body{margin:0;min-height:100vh;padding:28px 14px 42px;color:var(--ink);background:linear-gradient(180deg,#f5f2df,#eeecd5);font-family:system-ui,-apple-system,"Noto Sans JP","Yu Gothic UI",sans-serif}
+main{width:min(1120px,100%);margin:0 auto}h1{margin:0 0 7px;font-size:clamp(22px,4vw,32px)}.lead{margin:0 0 18px;color:var(--muted);line-height:1.7}
+.panel{border:1px solid var(--line);border-radius:22px;padding:20px;background:rgba(255,255,248,.86);box-shadow:0 12px 34px rgba(90,82,52,.08)}
+.drop{display:grid;min-height:145px;place-items:center;padding:22px;text-align:center;border:2px dashed #c5c77e;border-radius:18px;background:#fbfaeb;cursor:pointer}.drop.drag{background:#f0f1ce;border-color:#8c9c39}.drop strong{display:block;font-size:18px}.drop small{display:block;margin-top:6px;color:var(--muted)}.upload-icon{font-size:32px;margin-bottom:7px}input{display:none}
+.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:15px}button{border:0;border-radius:999px;padding:12px 22px;color:#fffdf0;background:#71813c;font:inherit;font-weight:700;cursor:pointer}button.secondary{color:#5a513e;background:#e8e5c9}button:disabled{opacity:.45;cursor:not-allowed}.status{min-height:24px;margin:13px 0 0;color:var(--muted);font-size:14px}.status.error{color:#a44835}.privacy{display:inline-flex;margin-top:7px;padding:7px 11px;border-radius:999px;background:#edf0d6;color:#61703a;font-size:12px}
+.preview{margin-top:20px}.preview h2{font-size:18px;margin:0 0 9px}.size{color:var(--muted);font-size:13px;margin-left:8px}.canvasbox{overflow:hidden;border-radius:14px;border:1px solid #dfddc4;background:#eeecd5}canvas{display:block;width:100%;height:auto}.note{font-size:13px;line-height:1.8;color:var(--muted);margin:12px 2px 0}
+@media(max-width:620px){body{padding:18px 9px}.panel{padding:12px}.actions button{flex:1 1 100%}}
+</style></head><body><main>
+<h1>プチプラネット 星トモ市場｜レイアウト変換</h1>
+<p class="lead">元画像からプロフィール・商品アイコン・商品名・QRコードを切り出し、新しい枠にはめ込んで横長に整えます。商品アイコンと文字は縦横比を変えずに配置します。</p>
+<section class="panel">
+<label class="drop" id="drop" for="file"><span><span class="upload-icon">🖼️</span><strong>画像を選択、またはここにドロップ</strong><small>PNG・JPG・WEBP に対応</small></span></label>
+<input id="file" type="file" accept="image/png,image/jpeg,image/webp">
+<div class="actions"><button id="convert" disabled>画像を変換</button><button id="save" class="secondary" disabled>PNGを保存</button><button id="reset" class="secondary" disabled>別の画像を選ぶ</button></div>
+<p class="status" id="status">画像をアップロードしてください。</p><div class="privacy">🔒 画像はブラウザ内で処理され、サーバーには送信されません。</div>
+<div class="preview"><h2>変換プレビュー <span class="size">固定レイアウト：1920 × 1245 px</span></h2><div class="canvasbox"><canvas id="canvas" width="1920" height="1245"></canvas></div></div>
+<p class="note">※ プチプラネット「星トモ市場」の標準的な縦長画面専用です。画像の横幅を基準に縦横比を保って正規化し、可変の画像高さと商品カードを自動検出して、検出した点数を元の順番で配置します。左上の「グレンマート・期限」は商品2枠分を使用し、その右側から商品を並べます。商品数が少ない場合も26商品用の固定レイアウトを維持し、空き枠は空白のまま残します。元画像の高さに応じて商品・QR素材の切り取り位置だけを自動調整します。すべての素材は元画像から切り出し、画像生成による描き直しは行いません。標準のスクリーンショットと異なるトリミングやUI変更がある場合は、切り出し位置がずれることがあります。</p>
+</section></main>
+<script>
+(()=>{'use strict';
+const W=1920,BW=644,CARD_RATIO=258/95;let H=1245,sourceBaseH=2048;
+const cvs=document.getElementById('canvas'),ctx=cvs.getContext('2d',{alpha:false});
+const input=document.getElementById('file'),drop=document.getElementById('drop'),convert=document.getElementById('convert'),save=document.getElementById('save'),reset=document.getElementById('reset'),status=document.getElementById('status');
+let image=null,objectUrl=null,baseName='market',done=false;
+const sizeLabel=document.querySelector('.size');
+function say(t,err=false){status.textContent=t;status.classList.toggle('error',err)}
+function rr(x,y,w,h,r,fill,stroke=null,lw=1){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.lineWidth=lw;ctx.strokeStyle=stroke;ctx.stroke()}}
+function sourceCrop(box,sx,sy){const [x,y,w,h]=box;return [x*sx,y*sy,w*sx,h*sy]}
+function drawFit(box,dest,sx,sy,mask='none',thresholds){
+ const [x,y,w,h]=sourceCrop(box,sx,sy),[dx,dy,dw,dh]=dest;
+ const temp=document.createElement('canvas');temp.width=Math.max(1,Math.round(w));temp.height=Math.max(1,Math.round(h));const t=temp.getContext('2d');t.drawImage(image,x,y,w,h,0,0,temp.width,temp.height);
+ if(mask!=='none'){
+  const id=t.getImageData(0,0,temp.width,temp.height),p=id.data;
+  for(let i=0;i<p.length;i+=4){const lum=.2126*p[i]+.7152*p[i+1]+.0722*p[i+2];let a=255;
+   if(mask==='dark'){const [cut=235,span=58]=thresholds||[];a=Math.max(0,Math.min(255,Math.round((cut-lum)*255/span)));}
+   else if(mask==='bright'){const [floor=100,ceil=224]=thresholds||[];a=Math.max(0,Math.min(255,Math.round((lum-floor)*255/(ceil-floor))));}
+   else if(mask==='key'){const [br=187,bg=192,bb=101,cut=6,span=30]=thresholds||[];const dist=Math.hypot(p[i]-br,p[i+1]-bg,p[i+2]-bb);a=Math.max(0,Math.min(255,Math.round((dist-cut)*255/span)));}
+   p[i+3]=a;
+  }t.putImageData(id,0,0);
+ }
+ const k=Math.min(dw/temp.width,dh/temp.height),ow=temp.width*k,oh=temp.height*k;
+ ctx.drawImage(temp,dx+(dw-ow)/2,dy+(dh-oh)/2,ow,oh);
+}
+function drawCircularCrop(box,dest,sx,sy){
+ const [bx,by,bw,bh]=sourceCrop(box,sx,sy),[dx,dy,dw,dh]=dest;
+ const tmp=document.createElement('canvas');tmp.width=Math.round(bw);tmp.height=Math.round(bh);const t=tmp.getContext('2d');
+ t.save();t.beginPath();t.ellipse(tmp.width/2,tmp.height/2,tmp.width/2-1,tmp.height/2-1,0,0,Math.PI*2);t.clip();t.drawImage(image,bx,by,bw,bh,0,0,tmp.width,tmp.height);t.restore();
+ const k=Math.min(dw/tmp.width,dh/tmp.height),ow=tmp.width*k,oh=tmp.height*k;ctx.drawImage(tmp,dx+(dw-ow)/2,dy+(dh-oh)/2,ow,oh);
+}
+// UID / 星空コード専用の視認性補正。元の字形を抽出し、背景成分だけを除いて明るく再合成する。
+function drawEnhancedHeaderText(box,dest,sx,sy){
+ const [bx,by,bw,bh]=sourceCrop(box,sx,sy),[dx,dy,dw,dh]=dest;
+ const padX=Math.max(16,Math.ceil(16*sx)),padY=Math.max(16,Math.ceil(16*sy));
+ const cw=Math.max(1,Math.round(bw)),ch=Math.max(1,Math.round(bh));
+ const tw=cw+padX*2,th=ch+padY*2;
+ const srcCanvas=document.createElement('canvas');srcCanvas.width=tw;srcCanvas.height=th;
+ const st=srcCanvas.getContext('2d',{willReadFrequently:true});
+ st.drawImage(image,bx-padX,by-padY,tw,th,0,0,tw,th);
+ const bgCanvas=document.createElement('canvas');bgCanvas.width=tw;bgCanvas.height=th;
+ const bt=bgCanvas.getContext('2d',{willReadFrequently:true});
+ bt.filter='blur(4px)';bt.drawImage(srcCanvas,0,0);bt.filter='none';
+ const fg=st.getImageData(0,0,tw,th),bg=bt.getImageData(0,0,tw,th);
+ const fp=fg.data,bp=bg.data;
+ for(let yy=padY;yy<padY+ch;yy++){
+  for(let xx=padX;xx<padX+cw;xx++){
+   const i=(yy*tw+xx)*4;
+   const fl=.2126*fp[i]+.7152*fp[i+1]+.0722*fp[i+2];
+   const bl=.2126*bp[i]+.7152*bp[i+1]+.0722*bp[i+2];
+   const diff=fl-bl;
+   let a=Math.max(0,Math.min(1,(diff-4.2)/13));
+   a=Math.pow(a,0.82);
+   // 背景の微細なむらを抑えつつ、元の文字の輪郭だけを軽くシャープ化する。
+   const floor=0.16;
+   a=a<floor?0:(a-floor)/(1-floor);
+   fp[i]=255;fp[i+1]=252;fp[i+2]=220;fp[i+3]=Math.round(a*255);
+  }
+ }
+ // 3x3の弱いアンシャープ処理。文字を再入力せず、抽出した元の字形の輪郭のみを締める。
+ const mask=new Uint8ClampedArray(tw*th);
+ for(let yy=0;yy<th;yy++)for(let xx=0;xx<tw;xx++)mask[yy*tw+xx]=fp[(yy*tw+xx)*4+3];
+ for(let yy=padY;yy<padY+ch;yy++)for(let xx=padX;xx<padX+cw;xx++){
+  const idx=yy*tw+xx;
+  const c=mask[idx]/255;
+  const n=(mask[(yy-1)*tw+xx]+mask[(yy+1)*tw+xx]+mask[yy*tw+xx-1]+mask[yy*tw+xx+1])/4/255;
+  const sharp=Math.max(0,Math.min(1,c*1.65-n*0.65));
+  fp[idx*4+3]=Math.round(sharp*255);
+ }
+ st.putImageData(fg,0,0);
+ ctx.save();ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+ ctx.shadowColor='rgba(55,66,31,.20)';ctx.shadowBlur=0.7;ctx.shadowOffsetY=0;
+ ctx.drawImage(srcCanvas,padX,padY,cw,ch,dx,dy,dw,dh);
+ ctx.restore();
+}
+function card(x,y,w,h,fill='#f2f0dc'){
+ ctx.save();ctx.shadowColor='rgba(102,94,55,.13)';ctx.shadowBlur=5;ctx.shadowOffsetY=3;rr(x,y,w,h,25,fill,'#e7e3c8',2);ctx.restore();
+}
+function drawHeader(sx,sy){
+ // v0.2風のシンプルなプロフィール帯。葉・芽・円形の飾りは置かず、情報と元画像の吹き出しだけを残す。
+ ctx.save();ctx.shadowColor='rgba(70,76,34,.16)';ctx.shadowBlur=7;ctx.shadowOffsetY=3;
+ rr(28,8,W-56,142,42,'#929f48','#d6dc99',3);ctx.restore();
+ drawCircularCrop([54,82,96,97],[52,16,126,126],sx,sy);
+ drawFit([154,93,128,30],[196,24,310,54],sx,sy,'key',[187,192,101,6,30]);
+ drawEnhancedHeaderText([151,128,181,30],[196,76,362,60],sx,sy);
+ drawEnhancedHeaderText([335,127,265,27],[575,76,650,60],sx,sy);
+ // 元画像に含まれる案内吹き出しは装飾ではなく案内情報のため、そのまま残す。
+ drawFit([383,40,219,81],[1495,12,370,126],sx,sy,'key',[187,192,101,7,32]);
+}
+// 元画像の標準UIに合わせて、商品カードの有無とQRパネルの位置を自動検出する。
+function analyzeSource(baseH){
+ const probe=document.createElement('canvas');probe.width=BW;probe.height=Math.max(1,Math.round(baseH));
+ const pctx=probe.getContext('2d',{willReadFrequently:true});
+ // 元画像を横幅644px基準で縦横比を保って正規化。高さは画像ごとに可変。
+ pctx.drawImage(image,0,0,BW,probe.height);
+ const pixels=pctx.getImageData(0,0,BW,probe.height).data;
+ const srcH=probe.height;
+ // QRパネルの濃い茶色が横方向に連続する位置を検出する。
+ let footerTop=-1,runStart=-1,run=0;
+ for(let y=300;y<srcH-60;y++){
+  let dark=0,total=0;
+  for(let x=220;x<600;x+=2){
+   const i=(y*BW+x)*4,r=pixels[i],g=pixels[i+1],b=pixels[i+2];
+   if(r>55&&r<145&&g>35&&g<125&&b>25&&b<108&&r>g+3&&g>b+2)dark++;
+   total++;
+  }
+  const ratio=dark/total;
+  if(ratio>.43){if(run===0)runStart=y;run++;if(run>=3){footerTop=runStart;break;}}
+  else{run=0;runStart=-1;}
+ }
+ // パネル色の判定が弱い場合も、元画像の下端から相対位置で推定する。
+ if(footerTop<0)footerTop=Math.max(300,srcH-324);
+ const bgY=Math.min(srcH-1,600),bgI=(bgY*BW+30)*4;
+ const bg=[pixels[bgI],pixels[bgI+1],pixels[bgI+2]];
+ const target=[Math.max(0,bg[0]-5),Math.max(0,bg[1]-8),Math.max(0,bg[2]-7)];
+ function hasCard(x0,x1,y0,y1){
+  let match=0,total=0;
+  const yy0=Math.max(0,Math.floor(y0)),yy1=Math.min(srcH,Math.ceil(y1));
+  for(let y=yy0;y<yy1;y+=2){
+   for(let x=x0;x<x1;x+=2){
+    const i=(y*BW+x)*4;
+    const dr=pixels[i]-target[0],dg=pixels[i+1]-target[1],db=pixels[i+2]-target[2];
+    if(Math.sqrt(dr*dr+dg*dg+db*db)<9)match++;
+    total++;
+   }
+  }
+  return total>0&&match/total>.46;
+ }
+ const items=[];
+ const maxRows=Math.min(20,Math.ceil(Math.max(0,footerTop-320)/104)+1);
+ for(let row=0;row<maxRows;row++){
+  const y0=320+row*104;
+  if(y0+78>footerTop-8)break;
+  if(hasCard(296,316,y0+15,y0+78))items.push({row,side:0});
+  if(hasCard(552,573,y0+15,y0+78))items.push({row,side:1});
+ }
+ // 旧形式のようにQRバナーの下に独立した市場ロゴがあるか確認。
+ const logoY=1948+(footerTop-1724);
+ let logoDark=0,logoTotal=0;
+ if(logoY>=0&&logoY+50<=srcH){
+  for(let y=logoY;y<logoY+50;y+=2)for(let x=98;x<549;x+=2){
+   const i=(y*BW+x)*4,lum=.2126*pixels[i]+.7152*pixels[i+1]+.0722*pixels[i+2];
+   if(lum<185)logoDark++;
+   logoTotal++;
+  }
+ }
+ const hasStandaloneLogo=logoTotal>0&&(logoDark/logoTotal)>.012;
+ return {items,footerTop,hasStandaloneLogo,sourceHeight:srcH};
+}
+
+function render(){if(!image)return;
+ const sx=image.naturalWidth/BW,sy=sx;
+ sourceBaseH=image.naturalHeight/sx;
+ const {items,footerTop,hasStandaloneLogo}=analyzeSource(sourceBaseH);
+ const margin=42,gapX=16,cardW=(W-2*margin-4*gapX)/5,cardH=cardW/CARD_RATIO,gapY=12,pitch=cardH+gapY,gridY=184;
+ // 出力側は常に26商品用の固定テンプレート（ショップ枠2列＋商品枠26個）を維持する。
+ // 商品数が少ない場合もカード寸法・枠数・QR/ロゴ位置は動かさず、未使用領域は空白にする。
+ const templateRows=6;
+ const footerH=170,footerBottomSpace=36;
+ const fixedFooterY=gridY+templateRows*pitch;
+ H=Math.ceil(fixedFooterY+footerH+footerBottomSpace);
+ cvs.height=H;
+ sizeLabel.textContent=`${W} × ${H} px`;
+ ctx.save();ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+ const grad=ctx.createLinearGradient(0,0,0,H);grad.addColorStop(0,'#f4f2de');grad.addColorStop(1,'#f1efd9');ctx.fillStyle=grad;ctx.fillRect(0,0,W,H);
+ rr(16,10,W-32,H-24,46,'#f8f6e8','#dfe0b4',5);drawHeader(sx,sy);rr(24,160,W-48,H-182,36,'#f7f6e7','#e0dfbd',4);
+ const shopX=margin,shopW=2*cardW+gapX;
+ card(shopX,gridY,shopW,cardH,'#f5f4de');
+ drawFit([73,207,347,69],[shopX+24,gridY+5,shopW-48,cardH-10],sx,sy,'none');
+ // 26商品用の固定配置。商品が少ない場合は存在する商品のみ配置し、残りの枠は空白のままにする。
+ const placedItems=items.slice(0,26);
+ placedItems.forEach((item,i)=>{
+  let row,col;
+  if(i<3){row=0;col=i+2;}
+  else if(i<23){
+   // 固定テンプレートの中段4行は左から順番に配置。途中の空きは詰め直さない。
+   const offset=i-3;row=1+Math.floor(offset/5);col=offset%5;
+  }else{
+   // 最終段の3枠も左から配置（v0.8と同じ左寄せ）。
+   row=5;col=i-23;
+  }
+  const x=margin+col*(cardW+gapX),y=gridY+row*pitch;card(x,y,cardW,cardH);
+  const y0=320+item.row*104,ix=item.side===0?76:340,tx=item.side===0?158:422;
+  drawCircularCrop([ix,y0+5,80,80],[x+13,y+(cardH-86)/2,86,86],sx,sy);
+  drawFit([tx,y0+2,170,92],[x+112,y+(cardH-105.8)/2,195.5,105.8],sx,sy,'dark',[235,58]);
+ });
+ // QRパネルの切り取り位置は元画像の高さから検出し、出力側の配置は常に固定する。
+ const footerDelta=footerTop-1724;
+ const fy=fixedFooterY,lx=margin,lw=2*cardW+gapX,qx=margin+2*(cardW+gapX),qw=3*cardW+2*gapX;
+ if(hasStandaloneLogo){
+  // 下部に独立した市場ロゴがある従来形式。
+  card(lx,fy,lw,footerH,'#f5f4de');card(qx,fy,qw,footerH,'#5b4e3d');
+  drawFit([69,1747+footerDelta,125,131],[qx+18,fy+8,155,155],sx,sy,'none');
+  drawFit([207,1773+footerDelta,393,85],[qx+195,fy+8,720,154],sx,sy,'bright',[100,224]);
+  drawFit([98,1948+footerDelta,451,50],[lx+36,fy+20,lw-72,footerH-40],sx,sy,'dark',[236,62]);
+ }else{
+  // 独立ロゴがない短尺画像は、QRと案内文を横長の一枚枠にまとめる。
+  const fullX=margin,fullW=W-2*margin;
+  card(fullX,fy,fullW,footerH,'#5b4e3d');
+  drawFit([69,1747+footerDelta,125,131],[fullX+34,fy+8,155,155],sx,sy,'none');
+  drawFit([207,1773+footerDelta,393,85],[fullX+220,fy+8,760,154],sx,sy,'bright',[100,224]);
+  // 元画像のQRバナー右端にある薄い市場マークも残す。
+  drawFit([520,1825+footerDelta,65,57],[fullX+fullW-150,fy+55,112,88],sx,sy,'none');
+ }
+ ctx.restore();done=true;save.disabled=false;
+ say(`変換しました。商品${Math.min(items.length,26)}点を検出し、26商品用の固定レイアウトに配置しました。未使用枠とQR・ロゴの位置は固定です。`);
+}
+function load(f){if(!f)return;if(!/^image\/(png|jpeg|webp)$/.test(f.type)){say('PNG・JPG・WEBP形式の画像を選択してください。',true);return}
+ const url=URL.createObjectURL(f),im=new Image();im.onload=()=>{if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=url;image=im;baseName=(f.name||'market').replace(/\.[^.]+$/,'');convert.disabled=false;reset.disabled=false;save.disabled=true;done=false;
+ const normalizedH=Math.round(im.naturalHeight/(im.naturalWidth/BW));
+ say(`読み込み完了：${im.naturalWidth} × ${im.naturalHeight}px。横幅基準の高さは約${normalizedH}pxです。商品数と画像内の切り取り位置を自動解析します。「画像を変換」を押してください。`);
+ };im.onerror=()=>{URL.revokeObjectURL(url);say('画像を読み込めませんでした。別の画像を選択してください。',true)};im.src=url;
+}
+input.addEventListener('change',e=>load(e.target.files?.[0]));convert.addEventListener('click',()=>{try{render()}catch(e){console.error(e);say('変換に失敗しました。標準の縦長画像か確認してください。',true)}});
+save.addEventListener('click',()=>{if(!done)return;cvs.toBlob(b=>{if(!b){say('PNGを書き出せませんでした。',true);return}const u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download=baseName+'_market_layout.png';a.click();URL.revokeObjectURL(u);say('PNGを保存しました。')},'image/png')});
+reset.addEventListener('click',()=>{image=null;input.value='';if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=null;done=false;H=1245;cvs.height=H;sizeLabel.textContent=`固定レイアウト：1920 × 1245 px`;convert.disabled=save.disabled=reset.disabled=true;ctx.fillStyle='#f1efd9';ctx.fillRect(0,0,W,H);say('画像をアップロードしてください。')});
+drop.addEventListener('dragover',e=>{e.preventDefault();drop.classList.add('drag')});drop.addEventListener('dragleave',()=>drop.classList.remove('drag'));drop.addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('drag');load(e.dataTransfer.files?.[0])});
+ctx.fillStyle='#f1efd9';ctx.fillRect(0,0,W,H);
+})();
+</script></body></html>
