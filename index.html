@@ -11,15 +11,15 @@ main{width:min(1120px,100%);margin:0 auto}h1{margin:0 0 7px;font-size:clamp(22px
 .preview{margin-top:20px}.preview h2{font-size:18px;margin:0 0 9px}.size{color:var(--muted);font-size:13px;margin-left:8px}.canvasbox{overflow:hidden;border-radius:14px;border:1px solid #dfddc4;background:#eeecd5}canvas{display:block;width:100%;height:auto}.note{font-size:13px;line-height:1.8;color:var(--muted);margin:12px 2px 0}
 @media(max-width:620px){body{padding:18px 9px}.panel{padding:12px}.actions button{flex:1 1 100%}}
 </style></head><body><main>
-<h1>プチプラネット 星トモ市場｜レイアウト変換</h1>
-<p class="lead">元画像からプロフィール・商品アイコン・商品名・QRコードを切り出し、新しい枠にはめ込んで横長に整えます。商品アイコンと文字は縦横比を変えずに配置します。</p>
+<h1>プチプラネット 星トモ市場｜レイアウト変換機</h1>
+<p class="lead">元画像からプロフィール・商品アイコン・商品名・QRコードを切り出し、横長の画像として再配置します。</p>
 <section class="panel">
 <label class="drop" id="drop" for="file"><span><span class="upload-icon">🖼️</span><strong>画像を選択、またはここにドロップ</strong><small>PNG・JPG・WEBP に対応</small></span></label>
 <input id="file" type="file" accept="image/png,image/jpeg,image/webp">
 <div class="actions"><button id="convert" disabled>画像を変換</button><button id="save" class="secondary" disabled>PNGを保存</button><button id="reset" class="secondary" disabled>別の画像を選ぶ</button></div>
 <p class="status" id="status">画像をアップロードしてください。</p><div class="privacy">🔒 画像はブラウザ内で処理され、サーバーには送信されません。</div>
 <div class="preview"><h2>変換プレビュー <span class="size">固定レイアウト：1920 × 1245 px</span></h2><div class="canvasbox"><canvas id="canvas" width="1920" height="1245"></canvas></div></div>
-<p class="note">※ プチプラネット「星トモ市場」の標準的な縦長画面専用です。画像の横幅を基準に縦横比を保って正規化し、可変の画像高さと商品カードを自動検出して、検出した点数を元の順番で配置します。左上の「グレンマート・期限」は商品2枠分を使用し、その右側から商品を並べます。商品数が少ない場合も26商品用の固定レイアウトを維持し、空き枠は空白のまま残します。元画像の高さに応じて商品・QR素材の切り取り位置だけを自動調整します。すべての素材は元画像から切り出し、画像生成による描き直しは行いません。標準のスクリーンショットと異なるトリミングやUI変更がある場合は、切り出し位置がずれることがあります。</p>
+<p class="note">※ プチプラネット「星トモ市場」の標準的な縦長画面専用です。画像の横幅を基準に縦横比を保って正規化し、可変の画像高さと商品カードを自動検出して、検出した点数を元の順番で配置します。すべての素材は元画像から切り出し、画像生成による描き直しは行いません。元画像が標準の仕様と異なる場合、表示がおかしくなる場合があります。</p>
 </section></main>
 <script>
 (()=>{'use strict';
@@ -226,7 +226,7 @@ function render(){if(!image)return;
   drawFit([520,1825+footerDelta,65,57],[fullX+fullW-150,fy+55,112,88],sx,sy,'none');
  }
  ctx.restore();done=true;save.disabled=false;
- say(`変換しました。商品${Math.min(items.length,26)}点を検出し、26商品用の固定レイアウトに配置しました。未使用枠とQR・ロゴの位置は固定です。`);
+ say(`変換しました。商品${Math.min(items.length,26)}点を検出し、再配置しました。`);
 }
 function load(f){if(!f)return;if(!/^image\/(png|jpeg|webp)$/.test(f.type)){say('PNG・JPG・WEBP形式の画像を選択してください。',true);return}
  const url=URL.createObjectURL(f),im=new Image();im.onload=()=>{if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=url;image=im;baseName=(f.name||'market').replace(/\.[^.]+$/,'');convert.disabled=false;reset.disabled=false;save.disabled=true;done=false;
