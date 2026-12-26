@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>プチプラネット 星トモ市場｜レイアウト変換機 v1.2</title>
+<title>プチプラネット 星トモ市場｜レイアウト変換機 v1.3</title>
 <style>
 :root{color-scheme:light;--ink:#514638;--muted:#887d66;--line:#e2dfbd}*{box-sizing:border-box}
 body{margin:0;min-height:100vh;padding:28px 14px 42px;color:var(--ink);background:linear-gradient(180deg,#f5f2df,#eeecd5);font-family:system-ui,-apple-system,"Noto Sans JP","Yu Gothic UI",sans-serif}
@@ -11,7 +11,7 @@ main{width:min(1120px,100%);margin:0 auto}h1{margin:0 0 7px;font-size:clamp(22px
 .preview{margin-top:20px}.preview h2{font-size:18px;margin:0 0 9px}.size{color:var(--muted);font-size:13px;margin-left:8px}.canvasbox{overflow:hidden;border-radius:14px;border:1px solid #dfddc4;background:#eeecd5}canvas{display:block;width:100%;height:auto}.note{font-size:13px;line-height:1.8;color:var(--muted);margin:12px 2px 0}
 @media(max-width:620px){body{padding:18px 9px}.panel{padding:12px}.actions button{flex:1 1 100%}}
 </style></head><body><main>
-<h1>プチプラネット 星トモ市場｜レイアウト変換機</h1>
+<h1>プチプラネット 星トモ市場｜レイアウト変換</h1>
 <p class="lead">「<a href="https://hoyo.link/AdzZrKdB8" target="_blank" rel="noopener noreferrer">プチプラネット×星トモ市場</a>」の標準的な縦長画像の専用加工ツールです。元画像からプロフィール・商品アイコン・商品名・QRコードを切り出し、横長の画像として再配置します。画像生成AIによる描き直し等は行いません。</p>
 <section class="panel">
 <label class="drop" id="drop" for="file"><span><span class="upload-icon">🖼️</span><strong>画像を選択、またはここにドロップ</strong><small>PNG・JPG・WEBP に対応</small></span></label>
@@ -52,10 +52,51 @@ function drawCircularCrop(box,dest,sx,sy){
  t.save();t.beginPath();t.ellipse(tmp.width/2,tmp.height/2,tmp.width/2-1,tmp.height/2-1,0,0,Math.PI*2);t.clip();t.drawImage(image,bx,by,bw,bh,0,0,tmp.width,tmp.height);t.restore();
  const k=Math.min(dw/tmp.width,dh/tmp.height),ow=tmp.width*k,oh=tmp.height*k;ctx.drawImage(tmp,dx+(dw-ow)/2,dy+(dh-oh)/2,ow,oh);
 }
+// Safari / iOS Safari では CanvasRenderingContext2D.filter が無効な環境があるため、
+// ブラウザ固有の canvas.filter に依存せず、ImageData の画素演算でぼかしを行う。
+// 水平方向・垂直方向のボックスぼかしを3回重ね、ガウシアンぼかしに近い背景画像を作る。
+function boxBlurOnce(sourceCanvas, radius){
+ const w=sourceCanvas.width,h=sourceCanvas.height;
+ const sourceCtx=sourceCanvas.getContext('2d',{willReadFrequently:true});
+ const source=sourceCtx.getImageData(0,0,w,h).data;
+ const horizontal=new Uint8ClampedArray(source.length);
+ const output=new Uint8ClampedArray(source.length);
+ const r=Math.max(1,Math.floor(radius)),count=r*2+1;
+ const clamp=(v,max)=>Math.max(0,Math.min(max-1,v));
+ // Horizontal pass. Edge pixels are extended to avoid dark borders.
+ for(let y=0;y<h;y++){
+  const sums=[0,0,0,0];
+  for(let k=-r;k<=r;k++){const j=(y*w+clamp(k,w))*4;for(let c=0;c<4;c++)sums[c]+=source[j+c];}
+  for(let x=0;x<w;x++){
+   const i=(y*w+x)*4;for(let c=0;c<4;c++)horizontal[i+c]=sums[c]/count;
+   const remove=(y*w+clamp(x-r,w))*4,add=(y*w+clamp(x+r+1,w))*4;
+   for(let c=0;c<4;c++)sums[c]+=source[add+c]-source[remove+c];
+  }
+ }
+ // Vertical pass.
+ for(let x=0;x<w;x++){
+  const sums=[0,0,0,0];
+  for(let k=-r;k<=r;k++){const j=(clamp(k,h)*w+x)*4;for(let c=0;c<4;c++)sums[c]+=horizontal[j+c];}
+  for(let y=0;y<h;y++){
+   const i=(y*w+x)*4;for(let c=0;c<4;c++)output[i+c]=sums[c]/count;
+   const remove=(clamp(y-r,h)*w+x)*4,add=(clamp(y+r+1,h)*w+x)*4;
+   for(let c=0;c<4;c++)sums[c]+=horizontal[add+c]-horizontal[remove+c];
+  }
+ }
+ const result=document.createElement('canvas');result.width=w;result.height=h;
+ const resultCtx=result.getContext('2d');
+ const imageData=resultCtx.createImageData(w,h);imageData.data.set(output);resultCtx.putImageData(imageData,0,0);
+ return result;
+}
+function blurCanvasPixels(sourceCanvas, sigma){
+ // 3回のボックスぼかしを重ねると、sigma相当のなだらかな背景推定になる。
+ const radius=Math.max(1,Math.round(sigma));let result=sourceCanvas;
+ for(let pass=0;pass<3;pass++)result=boxBlurOnce(result,radius);
+ return result;
+}
 // UID / 星空コードを「変換前」に元画像の解像度で補正する。
-// 透明マスクで文字を切り抜く方式ではなく、元画像の局所的な明暗差を利用して
-// 文字部分だけを明るくし、背景は出力ヘッダー色に置き換える。
-// これにより縮小・JPEG再圧縮で細い字画が透明化されるのを防ぐ。
+// 文字は元画像の画素を維持し、画素演算で求めた局所背景との差分を強調する。
+// 二値化・透明化を避け、薄い字画も連続階調で残す。
 function prepareHeaderTextLayer(box, sx, sy){
  const [bx,by,bw,bh]=sourceCrop(box,sx,sy);
  const upscale=3;
@@ -66,13 +107,9 @@ function prepareHeaderTextLayer(box, sx, sy){
  const st=srcCanvas.getContext('2d',{willReadFrequently:true});
  st.imageSmoothingEnabled=true;st.imageSmoothingQuality='high';
  st.drawImage(image,bx-padX,by-padY,sourceW,sourceH,0,0,tw,th);
- const cleanCanvas=document.createElement('canvas');cleanCanvas.width=tw;cleanCanvas.height=th;
- const cc=cleanCanvas.getContext('2d');cc.filter='blur(0.24px)';cc.drawImage(srcCanvas,0,0);cc.filter='none';
- const bgCanvas=document.createElement('canvas');bgCanvas.width=tw;bgCanvas.height=th;
- const bt=bgCanvas.getContext('2d',{willReadFrequently:true});
- // ぼかし半径を入力画像の実ピクセル寸法に合わせ、縮小画像でも背景色を追従させる。
- bt.filter=`blur(${Math.max(1.2,2.8*sx*upscale)}px)`;bt.drawImage(cleanCanvas,0,0);bt.filter='none';
- const fg=cc.getImageData(0,0,tw,th),bg=bt.getImageData(0,0,tw,th);
+ // ぼかしは CanvasRenderingContext2D.filter を使わず、全ブラウザ共通の画素処理で実行。
+ const bgCanvas=blurCanvasPixels(srcCanvas,Math.max(1.2,2.8*sx*upscale));
+ const fg=st.getImageData(0,0,tw,th),bg=bgCanvas.getContext('2d',{willReadFrequently:true}).getImageData(0,0,tw,th);
  const fp=fg.data,bp=bg.data;
  const left=Math.round(padX*upscale),top=Math.round(padY*upscale);
  const cw=Math.max(1,Math.round(bw*upscale)),ch=Math.max(1,Math.round(bh*upscale));
@@ -84,7 +121,6 @@ function prepareHeaderTextLayer(box, sx, sy){
   const i=(yy*tw+xx)*4;
   if(xx<left||xx>=left+cw||yy<top||yy>=top+ch){op[i]=base[0];op[i+1]=base[1];op[i+2]=base[2];op[i+3]=255;continue;}
   // 元画像と局所背景のRGB差を連続階調のまま増幅し、薄い字画の中間調を残す。
-  // 二値化・透明化を行わないため、低解像度画像でも文字の線が点線状に欠けにくい。
   const gain=4.6;
   op[i]=Math.max(0,Math.min(255,base[0]+(fp[i]-bp[i])*gain));
   op[i+1]=Math.max(0,Math.min(255,base[1]+(fp[i+1]-bp[i+1])*gain));
@@ -92,10 +128,7 @@ function prepareHeaderTextLayer(box, sx, sy){
   op[i+3]=255;
  }
  octx.putImageData(outData,0,0);
- // 3倍の高解像度パッチを軽く平滑化。最終配置時にも高品質補間を適用する。
- const smooth=document.createElement('canvas');smooth.width=tw;smooth.height=th;
- const sm=smooth.getContext('2d');sm.filter='blur(0.42px)';sm.drawImage(out,0,0);sm.filter='none';
- return {canvas:smooth,left,top,width:cw,height:ch};
+ return {canvas:out,left,top,width:cw,height:ch};
 }
 function prepareHeaderText(imageToPrepare){
  const sx=imageToPrepare.naturalWidth/BW,sy=sx;
@@ -249,7 +282,7 @@ function render(){if(!image)return;
 function load(f){if(!f)return;if(!/^image\/(png|jpeg|webp)$/.test(f.type)){say('PNG・JPG・WEBP形式の画像を選択してください。',true);return}
  const url=URL.createObjectURL(f),im=new Image();im.onload=()=>{if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=url;image=im;try{headerTextLayers=prepareHeaderText(im)}catch(err){console.warn('ヘッダー文字の事前補正に失敗しました',err);headerTextLayers=null}baseName=(f.name||'market').replace(/\.[^.]+$/,'');convert.disabled=false;reset.disabled=false;save.disabled=true;done=false;
  const normalizedH=Math.round(im.naturalHeight/(im.naturalWidth/BW));
- say(`読み込み完了：${im.naturalWidth} × ${im.naturalHeight}px。横幅基準の高さは約${normalizedH}pxです。商品数と画像内の切り取り位置を自動解析します。「画像を変換」を押してください。`);
+ say(`読み込み完了：商品数と画像内の切り取り位置を自動解析します。「画像を変換」を押してください。`);
  };im.onerror=()=>{URL.revokeObjectURL(url);say('画像を読み込めませんでした。別の画像を選択してください。',true)};im.src=url;
 }
 input.addEventListener('change',e=>load(e.target.files?.[0]));convert.addEventListener('click',()=>{try{render()}catch(e){console.error(e);say('変換に失敗しました。標準の縦長画像か確認してください。',true)}});
