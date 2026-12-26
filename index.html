@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>プチプラネット 星トモ市場｜レイアウト変換機 v1.1</title>
+<title>プチプラネット 星トモ市場｜レイアウト変換機 v1.2</title>
 <style>
 :root{color-scheme:light;--ink:#514638;--muted:#887d66;--line:#e2dfbd}*{box-sizing:border-box}
 body{margin:0;min-height:100vh;padding:28px 14px 42px;color:var(--ink);background:linear-gradient(180deg,#f5f2df,#eeecd5);font-family:system-ui,-apple-system,"Noto Sans JP","Yu Gothic UI",sans-serif}
@@ -26,7 +26,7 @@ main{width:min(1120px,100%);margin:0 auto}h1{margin:0 0 7px;font-size:clamp(22px
 const W=1920,BW=644,CARD_RATIO=258/95;let H=1245,sourceBaseH=2048;
 const cvs=document.getElementById('canvas'),ctx=cvs.getContext('2d',{alpha:false});
 const input=document.getElementById('file'),drop=document.getElementById('drop'),convert=document.getElementById('convert'),save=document.getElementById('save'),reset=document.getElementById('reset'),status=document.getElementById('status');
-let image=null,objectUrl=null,baseName='market',done=false;
+let image=null,objectUrl=null,baseName='market',done=false,headerTextLayers=null;
 const sizeLabel=document.querySelector('.size');
 function say(t,err=false){status.textContent=t;status.classList.toggle('error',err)}
 function rr(x,y,w,h,r,fill,stroke=null,lw=1){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.lineWidth=lw;ctx.strokeStyle=stroke;ctx.stroke()}}
@@ -52,48 +52,64 @@ function drawCircularCrop(box,dest,sx,sy){
  t.save();t.beginPath();t.ellipse(tmp.width/2,tmp.height/2,tmp.width/2-1,tmp.height/2-1,0,0,Math.PI*2);t.clip();t.drawImage(image,bx,by,bw,bh,0,0,tmp.width,tmp.height);t.restore();
  const k=Math.min(dw/tmp.width,dh/tmp.height),ow=tmp.width*k,oh=tmp.height*k;ctx.drawImage(tmp,dx+(dw-ow)/2,dy+(dh-oh)/2,ow,oh);
 }
-// UID / 星空コード専用の視認性補正。元の字形を抽出し、背景成分だけを除いて明るく再合成する。
-function drawEnhancedHeaderText(box,dest,sx,sy){
- const [bx,by,bw,bh]=sourceCrop(box,sx,sy),[dx,dy,dw,dh]=dest;
- const padX=Math.max(16,Math.ceil(16*sx)),padY=Math.max(16,Math.ceil(16*sy));
- const cw=Math.max(1,Math.round(bw)),ch=Math.max(1,Math.round(bh));
- const tw=cw+padX*2,th=ch+padY*2;
+// UID / 星空コードを「変換前」に元画像の解像度で補正する。
+// 透明マスクで文字を切り抜く方式ではなく、元画像の局所的な明暗差を利用して
+// 文字部分だけを明るくし、背景は出力ヘッダー色に置き換える。
+// これにより縮小・JPEG再圧縮で細い字画が透明化されるのを防ぐ。
+function prepareHeaderTextLayer(box, sx, sy){
+ const [bx,by,bw,bh]=sourceCrop(box,sx,sy);
+ const upscale=3;
+ const padX=Math.max(8,Math.ceil(7*sx)),padY=Math.max(8,Math.ceil(7*sy));
+ const sourceW=Math.max(1,Math.round(bw+padX*2)),sourceH=Math.max(1,Math.round(bh+padY*2));
+ const tw=Math.max(1,Math.round(sourceW*upscale)),th=Math.max(1,Math.round(sourceH*upscale));
  const srcCanvas=document.createElement('canvas');srcCanvas.width=tw;srcCanvas.height=th;
  const st=srcCanvas.getContext('2d',{willReadFrequently:true});
- st.drawImage(image,bx-padX,by-padY,tw,th,0,0,tw,th);
+ st.imageSmoothingEnabled=true;st.imageSmoothingQuality='high';
+ st.drawImage(image,bx-padX,by-padY,sourceW,sourceH,0,0,tw,th);
+ const cleanCanvas=document.createElement('canvas');cleanCanvas.width=tw;cleanCanvas.height=th;
+ const cc=cleanCanvas.getContext('2d');cc.filter='blur(0.24px)';cc.drawImage(srcCanvas,0,0);cc.filter='none';
  const bgCanvas=document.createElement('canvas');bgCanvas.width=tw;bgCanvas.height=th;
  const bt=bgCanvas.getContext('2d',{willReadFrequently:true});
- bt.filter='blur(4px)';bt.drawImage(srcCanvas,0,0);bt.filter='none';
- const fg=st.getImageData(0,0,tw,th),bg=bt.getImageData(0,0,tw,th);
+ // ぼかし半径を入力画像の実ピクセル寸法に合わせ、縮小画像でも背景色を追従させる。
+ bt.filter=`blur(${Math.max(1.2,2.8*sx*upscale)}px)`;bt.drawImage(cleanCanvas,0,0);bt.filter='none';
+ const fg=cc.getImageData(0,0,tw,th),bg=bt.getImageData(0,0,tw,th);
  const fp=fg.data,bp=bg.data;
- for(let yy=padY;yy<padY+ch;yy++){
-  for(let xx=padX;xx<padX+cw;xx++){
-   const i=(yy*tw+xx)*4;
-   const fl=.2126*fp[i]+.7152*fp[i+1]+.0722*fp[i+2];
-   const bl=.2126*bp[i]+.7152*bp[i+1]+.0722*bp[i+2];
-   const diff=fl-bl;
-   let a=Math.max(0,Math.min(1,(diff-4.2)/13));
-   a=Math.pow(a,0.82);
-   // 背景の微細なむらを抑えつつ、元の文字の輪郭だけを軽くシャープ化する。
-   const floor=0.16;
-   a=a<floor?0:(a-floor)/(1-floor);
-   fp[i]=255;fp[i+1]=252;fp[i+2]=220;fp[i+3]=Math.round(a*255);
-  }
+ const left=Math.round(padX*upscale),top=Math.round(padY*upscale);
+ const cw=Math.max(1,Math.round(bw*upscale)),ch=Math.max(1,Math.round(bh*upscale));
+ const out=document.createElement('canvas');out.width=tw;out.height=th;
+ const octx=out.getContext('2d');
+ const outData=octx.createImageData(tw,th),op=outData.data;
+ const base=[146,159,72];
+ for(let yy=0;yy<th;yy++)for(let xx=0;xx<tw;xx++){
+  const i=(yy*tw+xx)*4;
+  if(xx<left||xx>=left+cw||yy<top||yy>=top+ch){op[i]=base[0];op[i+1]=base[1];op[i+2]=base[2];op[i+3]=255;continue;}
+  // 元画像と局所背景のRGB差を連続階調のまま増幅し、薄い字画の中間調を残す。
+  // 二値化・透明化を行わないため、低解像度画像でも文字の線が点線状に欠けにくい。
+  const gain=4.6;
+  op[i]=Math.max(0,Math.min(255,base[0]+(fp[i]-bp[i])*gain));
+  op[i+1]=Math.max(0,Math.min(255,base[1]+(fp[i+1]-bp[i+1])*gain));
+  op[i+2]=Math.max(0,Math.min(255,base[2]+(fp[i+2]-bp[i+2])*gain));
+  op[i+3]=255;
  }
- // 3x3の弱いアンシャープ処理。文字を再入力せず、抽出した元の字形の輪郭のみを締める。
- const mask=new Uint8ClampedArray(tw*th);
- for(let yy=0;yy<th;yy++)for(let xx=0;xx<tw;xx++)mask[yy*tw+xx]=fp[(yy*tw+xx)*4+3];
- for(let yy=padY;yy<padY+ch;yy++)for(let xx=padX;xx<padX+cw;xx++){
-  const idx=yy*tw+xx;
-  const c=mask[idx]/255;
-  const n=(mask[(yy-1)*tw+xx]+mask[(yy+1)*tw+xx]+mask[yy*tw+xx-1]+mask[yy*tw+xx+1])/4/255;
-  const sharp=Math.max(0,Math.min(1,c*1.65-n*0.65));
-  fp[idx*4+3]=Math.round(sharp*255);
- }
- st.putImageData(fg,0,0);
+ octx.putImageData(outData,0,0);
+ // 3倍の高解像度パッチを軽く平滑化。最終配置時にも高品質補間を適用する。
+ const smooth=document.createElement('canvas');smooth.width=tw;smooth.height=th;
+ const sm=smooth.getContext('2d');sm.filter='blur(0.42px)';sm.drawImage(out,0,0);sm.filter='none';
+ return {canvas:smooth,left,top,width:cw,height:ch};
+}
+function prepareHeaderText(imageToPrepare){
+ const sx=imageToPrepare.naturalWidth/BW,sy=sx;
+ return [
+  prepareHeaderTextLayer([151,128,181,30],sx,sy),
+  prepareHeaderTextLayer([335,127,265,27],sx,sy)
+ ];
+}
+function drawPreparedHeaderText(layer,dest){
+ if(!layer)return;
+ const [dx,dy,dw,dh]=dest;
  ctx.save();ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
- ctx.shadowColor='rgba(55,66,31,.20)';ctx.shadowBlur=0.7;ctx.shadowOffsetY=0;
- ctx.drawImage(srcCanvas,padX,padY,cw,ch,dx,dy,dw,dh);
+ ctx.shadowColor='rgba(55,66,31,.20)';ctx.shadowBlur=.7;ctx.shadowOffsetY=0;
+ ctx.drawImage(layer.canvas,layer.left,layer.top,layer.width,layer.height,dx,dy,dw,dh);
  ctx.restore();
 }
 function card(x,y,w,h,fill='#f2f0dc'){
@@ -105,8 +121,10 @@ function drawHeader(sx,sy){
  rr(28,8,W-56,142,42,'#929f48','#d6dc99',3);ctx.restore();
  drawCircularCrop([54,82,96,97],[52,16,126,126],sx,sy);
  drawFit([154,93,128,30],[196,24,310,54],sx,sy,'key',[187,192,101,6,30]);
- drawEnhancedHeaderText([151,128,181,30],[196,76,362,60],sx,sy);
- drawEnhancedHeaderText([335,127,265,27],[575,76,650,60],sx,sy);
+ if(headerTextLayers?.[0])drawPreparedHeaderText(headerTextLayers[0],[196,76,362,60]);
+ else drawFit([151,128,181,30],[196,76,362,60],sx,sy);
+ if(headerTextLayers?.[1])drawPreparedHeaderText(headerTextLayers[1],[575,76,650,60]);
+ else drawFit([335,127,265,27],[575,76,650,60],sx,sy);
  // 元画像に含まれる案内吹き出しは装飾ではなく案内情報のため、そのまま残す。
  drawFit([383,40,219,81],[1495,12,370,126],sx,sy,'key',[187,192,101,7,32]);
 }
@@ -226,17 +244,17 @@ function render(){if(!image)return;
   drawFit([520,1825+footerDelta,65,57],[fullX+fullW-150,fy+55,112,88],sx,sy,'none');
  }
  ctx.restore();done=true;save.disabled=false;
- say(`変換しました。商品${Math.min(items.length,26)}点を検出し、再配置しました。`);
+ say(`変換しました。商品${Math.min(items.length,26)}点を検出し、26商品用の固定レイアウトに配置しました。UID・星空コードは事前補正済みです。`);
 }
 function load(f){if(!f)return;if(!/^image\/(png|jpeg|webp)$/.test(f.type)){say('PNG・JPG・WEBP形式の画像を選択してください。',true);return}
- const url=URL.createObjectURL(f),im=new Image();im.onload=()=>{if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=url;image=im;baseName=(f.name||'market').replace(/\.[^.]+$/,'');convert.disabled=false;reset.disabled=false;save.disabled=true;done=false;
+ const url=URL.createObjectURL(f),im=new Image();im.onload=()=>{if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=url;image=im;try{headerTextLayers=prepareHeaderText(im)}catch(err){console.warn('ヘッダー文字の事前補正に失敗しました',err);headerTextLayers=null}baseName=(f.name||'market').replace(/\.[^.]+$/,'');convert.disabled=false;reset.disabled=false;save.disabled=true;done=false;
  const normalizedH=Math.round(im.naturalHeight/(im.naturalWidth/BW));
  say(`読み込み完了：${im.naturalWidth} × ${im.naturalHeight}px。横幅基準の高さは約${normalizedH}pxです。商品数と画像内の切り取り位置を自動解析します。「画像を変換」を押してください。`);
  };im.onerror=()=>{URL.revokeObjectURL(url);say('画像を読み込めませんでした。別の画像を選択してください。',true)};im.src=url;
 }
 input.addEventListener('change',e=>load(e.target.files?.[0]));convert.addEventListener('click',()=>{try{render()}catch(e){console.error(e);say('変換に失敗しました。標準の縦長画像か確認してください。',true)}});
 save.addEventListener('click',()=>{if(!done)return;cvs.toBlob(b=>{if(!b){say('PNGを書き出せませんでした。',true);return}const u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download=baseName+'_market_layout.png';a.click();URL.revokeObjectURL(u);say('PNGを保存しました。')},'image/png')});
-reset.addEventListener('click',()=>{image=null;input.value='';if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=null;done=false;H=1245;cvs.height=H;sizeLabel.textContent=`固定レイアウト：1920 × 1245 px`;convert.disabled=save.disabled=reset.disabled=true;ctx.fillStyle='#f1efd9';ctx.fillRect(0,0,W,H);say('画像をアップロードしてください。')});
+reset.addEventListener('click',()=>{image=null;headerTextLayers=null;input.value='';if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=null;done=false;H=1245;cvs.height=H;sizeLabel.textContent=`固定レイアウト：1920 × 1245 px`;convert.disabled=save.disabled=reset.disabled=true;ctx.fillStyle='#f1efd9';ctx.fillRect(0,0,W,H);say('画像をアップロードしてください。')});
 drop.addEventListener('dragover',e=>{e.preventDefault();drop.classList.add('drag')});drop.addEventListener('dragleave',()=>drop.classList.remove('drag'));drop.addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('drag');load(e.dataTransfer.files?.[0])});
 ctx.fillStyle='#f1efd9';ctx.fillRect(0,0,W,H);
 })();
