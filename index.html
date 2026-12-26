@@ -244,7 +244,7 @@ function render(){if(!image)return;
   drawFit([520,1825+footerDelta,65,57],[fullX+fullW-150,fy+55,112,88],sx,sy,'none');
  }
  ctx.restore();done=true;save.disabled=false;
- say(`変換しました。商品${Math.min(items.length,26)}点を検出し、26商品用の固定レイアウトに配置しました。UID・星空コードは事前補正済みです。`);
+ say(`変換しました。商品${Math.min(items.length,26)}点を検出し、再配置しました。`);
 }
 function load(f){if(!f)return;if(!/^image\/(png|jpeg|webp)$/.test(f.type)){say('PNG・JPG・WEBP形式の画像を選択してください。',true);return}
  const url=URL.createObjectURL(f),im=new Image();im.onload=()=>{if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=url;image=im;try{headerTextLayers=prepareHeaderText(im)}catch(err){console.warn('ヘッダー文字の事前補正に失敗しました',err);headerTextLayers=null}baseName=(f.name||'market').replace(/\.[^.]+$/,'');convert.disabled=false;reset.disabled=false;save.disabled=true;done=false;
