@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>プチプラネット 星トモ市場｜レイアウト変換機 v1.4</title>
+<title>プチプラネット 星トモ市場｜レイアウト変換機 v1.5</title>
 <style>
 :root{color-scheme:light;--ink:#514638;--muted:#887d66;--line:#e2dfbd}*{box-sizing:border-box}
 body{margin:0;min-height:100vh;padding:28px 14px 42px;color:var(--ink);background:linear-gradient(180deg,#f5f2df,#eeecd5);font-family:system-ui,-apple-system,"Noto Sans JP","Yu Gothic UI",sans-serif}
@@ -11,12 +11,13 @@ main{width:min(1120px,100%);margin:0 auto}h1{margin:0 0 7px;font-size:clamp(22px
 .preview{margin-top:20px}.preview h2{font-size:18px;margin:0 0 9px}.size{color:var(--muted);font-size:13px;margin-left:8px}.canvasbox{overflow:hidden;border-radius:14px;border:1px solid #dfddc4;background:#eeecd5}canvas{display:block;width:100%;height:auto}.note{font-size:13px;line-height:1.8;color:var(--muted);margin:12px 2px 0}
 @media(max-width:620px){body{padding:18px 9px}.panel{padding:12px}.actions button{flex:1 1 100%}}
 </style></head><body><main>
-<h1>プチプラネット 星トモ市場｜レイアウト変換</h1>
+<h1>プチプラネット 星トモ市場｜レイアウト変換機</h1>
 <p class="lead">「<a href="https://hoyo.link/AdzZrKdB8" target="_blank" rel="noopener noreferrer">プチプラネット×星トモ市場</a>」の標準的な縦長画像の専用加工ツールです。元画像からプロフィール・商品アイコン・商品名・QRコードを切り出し、PCでも見やすい横長の画像として再配置します。画像生成AIによる描き直し等は行いません。</p>
 <section class="panel">
 <label class="drop" id="drop" for="file"><span><span class="upload-icon">🖼️</span><strong>画像を選択、またはここにドロップ</strong><small>PNG・JPG・WEBP に対応</small></span></label>
 <input id="file" type="file" accept="image/png,image/jpeg,image/webp">
 <div class="actions"><button id="convert" disabled>画像を変換</button><button id="save" class="secondary" disabled>PNGを保存</button><button id="reset" class="secondary" disabled>別の画像を選ぶ</button></div>
+<div class="actions"><button id="paste" class="secondary" type="button">クリップボードから貼り付け</button></div>
 <p class="status" id="status">画像をアップロードしてください。</p><div class="privacy">🔒 画像はブラウザ内で処理され、サーバーには送信されません。</div>
 <div class="preview"><h2>変換プレビュー <span class="size">固定レイアウト：1920 × 1245 px</span></h2><div class="canvasbox"><canvas id="canvas" width="1920" height="1245"></canvas></div></div>
 <p class="note">※ すべての素材は元画像から切り出しているため、元画像が標準の仕様と異なる場合、変換後の表示がおかしくなる場合があります。<br>※ お使いの端末の環境によっては一部の文字がかすれたり、見えにくくなる場合があります。</p>
@@ -25,7 +26,7 @@ main{width:min(1120px,100%);margin:0 auto}h1{margin:0 0 7px;font-size:clamp(22px
 (()=>{'use strict';
 const W=1920,BW=644,CARD_RATIO=258/95;let H=1245,sourceBaseH=2048;
 const cvs=document.getElementById('canvas'),ctx=cvs.getContext('2d',{alpha:false});
-const input=document.getElementById('file'),drop=document.getElementById('drop'),convert=document.getElementById('convert'),save=document.getElementById('save'),reset=document.getElementById('reset'),status=document.getElementById('status');
+const input=document.getElementById('file'),drop=document.getElementById('drop'),pasteButton=document.getElementById('paste'),convert=document.getElementById('convert'),save=document.getElementById('save'),reset=document.getElementById('reset'),status=document.getElementById('status');
 let image=null,objectUrl=null,baseName='market',done=false,headerTextLayers=null;
 const sizeLabel=document.querySelector('.size');
 function say(t,err=false){status.textContent=t;status.classList.toggle('error',err)}
@@ -280,13 +281,53 @@ function render(){if(!image)return;
  ctx.restore();done=true;save.disabled=false;
  say(`変換しました。商品${Math.min(items.length,26)}点を検出し、再配置しました。`);
 }
+// クリップボードから画像を読み込む。Clipboard API はHTTPS等の安全なコンテキストと
+// ユーザー操作を必要とし、Safari/iOSではOS側の「ペースト」確認が表示される場合がある。
+async function pasteFromClipboard(){
+ if(!window.isSecureContext){say('クリップボードからの読み取りにはHTTPS接続が必要です。GitHub Pagesの公開URLから開いてください。',true);return}
+ if(!navigator.clipboard||typeof navigator.clipboard.read!=='function'){say('このブラウザはボタンからの画像貼り付けに対応していません。画像をコピーして画面上で貼り付けるか、画像を選択してください。',true);return}
+ pasteButton.disabled=true;say('クリップボードの画像を確認しています。必要に応じて「ペースト」を許可してください。');
+ try{
+  const clipboardItems=await navigator.clipboard.read();
+  for(const item of clipboardItems){
+   const imageType=item.types.find(type=>/^image\/(png|jpeg|webp)$/i.test(type));
+   if(!imageType)continue;
+   const blob=await item.getType(imageType);
+   const mime=(blob.type||imageType).toLowerCase();
+   const ext=mime==='image/jpeg'?'jpg':mime==='image/webp'?'webp':'png';
+   const file=new File([blob],`clipboard-image.${ext}`,{type:mime});
+   load(file);
+   return;
+  }
+  say('クリップボードにPNG・JPG・WEBP画像が見つかりませんでした。画像をコピーしてから、もう一度お試しください。',true);
+ }catch(error){
+  console.warn('クリップボードからの画像読み込みに失敗しました',error);
+  if(error&&error.name==='NotAllowedError'){
+   say('クリップボードへのアクセスが許可されませんでした。もう一度ボタンを押し、表示された「ペースト」を選択してください。',true);
+  }else if(error&&error.name==='NotFoundError'){
+   say('クリップボードに画像がありません。画像をコピーしてから、もう一度お試しください。',true);
+  }else{
+   say('クリップボードから画像を読み込めませんでした。画像を選択する方法もお試しください。',true);
+  }
+ }finally{pasteButton.disabled=false}
+}
+function handleClipboardPaste(event){
+ const items=Array.from(event.clipboardData?.items||[]);
+ const imageItem=items.find(item=>/^image\/(png|jpeg|webp)$/i.test(item.type));
+ if(!imageItem)return;
+ const blob=imageItem.getAsFile();
+ if(!blob)return;
+ event.preventDefault();
+ const ext=blob.type==='image/jpeg'?'jpg':blob.type==='image/webp'?'webp':'png';
+ load(new File([blob],`pasted-image.${ext}`,{type:blob.type||'image/png'}));
+}
 function load(f){if(!f)return;if(!/^image\/(png|jpeg|webp)$/.test(f.type)){say('PNG・JPG・WEBP形式の画像を選択してください。',true);return}
  const url=URL.createObjectURL(f),im=new Image();im.onload=()=>{if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=url;image=im;try{headerTextLayers=prepareHeaderText(im)}catch(err){console.warn('ヘッダー文字の事前補正に失敗しました',err);headerTextLayers=null}baseName=(f.name||'market').replace(/\.[^.]+$/,'');convert.disabled=false;reset.disabled=false;save.disabled=true;done=false;
  const normalizedH=Math.round(im.naturalHeight/(im.naturalWidth/BW));
  say(`読み込み完了：商品数と画像内の切り取り位置を自動解析します。「画像を変換」を押してください。`);
  };im.onerror=()=>{URL.revokeObjectURL(url);say('画像を読み込めませんでした。別の画像を選択してください。',true)};im.src=url;
 }
-input.addEventListener('change',e=>load(e.target.files?.[0]));convert.addEventListener('click',()=>{try{render()}catch(e){console.error(e);say('変換に失敗しました。標準の縦長画像か確認してください。',true)}});
+pasteButton.addEventListener('click',pasteFromClipboard);document.addEventListener('paste',handleClipboardPaste);input.addEventListener('change',e=>load(e.target.files?.[0]));convert.addEventListener('click',()=>{try{render()}catch(e){console.error(e);say('変換に失敗しました。標準の縦長画像か確認してください。',true)}});
 save.addEventListener('click',()=>{if(!done)return;cvs.toBlob(b=>{if(!b){say('PNGを書き出せませんでした。',true);return}const u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download=baseName+'_market_layout.png';a.click();URL.revokeObjectURL(u);say('PNGを保存しました。')},'image/png')});
 reset.addEventListener('click',()=>{image=null;headerTextLayers=null;input.value='';if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=null;done=false;H=1245;cvs.height=H;sizeLabel.textContent=`固定レイアウト：1920 × 1245 px`;convert.disabled=save.disabled=reset.disabled=true;ctx.fillStyle='#f1efd9';ctx.fillRect(0,0,W,H);say('画像をアップロードしてください。')});
 drop.addEventListener('dragover',e=>{e.preventDefault();drop.classList.add('drag')});drop.addEventListener('dragleave',()=>drop.classList.remove('drag'));drop.addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('drag');load(e.dataTransfer.files?.[0])});
